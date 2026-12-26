@@ -438,6 +438,11 @@ struct p_rs_req {
  */
 #define DRBD_FF_RECONCILE_PRIMARY 4096
 
+/* Accepts struct p_twopc_request and struct p_twopc_reply of any length
+ * from TWOPC_*_V2_SIZE up to DRBD_TWOPC_MAX_SIZE, and merges or_merged[].
+ */
+#define DRBD_FF_2PC_V3 (1 << 15)
+
 struct p_connection_features {
 	__be32 protocol_min;
 	__be32 feature_flags;
@@ -533,6 +538,12 @@ struct p_protocol {
 #define UUID_FLAG_SYNC_TARGET         ((u64)1 << 11) /* currently L_SYNC_TARGET to some peer */
 #define UUID_FLAG_HAS_UNALLOC         ((u64)1 << 12) /* highest byte contains index of not allocated bitmap uuid */
 #define UUID_FLAG_BITMAP_AUTHORITATIVE ((u64)1 << 13) /* my out-of-sync bits toward you were set for blocks you lack, not by a resync or an invalidate; protocol 125 */
+
+/* Six bits: how many of the newest history UUIDs in this packet are current
+ * UUIDs the sender left, in that order. A sender that does not know sends 0.
+ */
+#define UUID_FLAG_HISTORY_ORDERED_SHIFT 48
+#define UUID_FLAG_HISTORY_ORDERED_MASK ((u64)0x3f << UUID_FLAG_HISTORY_ORDERED_SHIFT)
 
 #define UUID_FLAG_UNALLOC_SHIFT       56
 #define UUID_FLAG_UNALLOC_MASK        ((u64)0xff << UUID_FLAG_UNALLOC_SHIFT)
@@ -682,6 +693,14 @@ struct p_twopc_request {
 			};
 		};
 	} __packed;
+	/* Fields appended here are set by the initiator and forwarded unchanged;
+	 * 0 must mean "not sent".
+	 */
+	/* The initiator ends a resync on volume vnr and takes this disk state
+	 * (enum drbd_disk_state); every node regards it as possibly in that state
+	 * from its YES on.
+	 */
+	__be32 resync_end_disk_state;
 } __packed;
 
 #define TWOPC_HAS_FLAGS     0x80000000 /* For packet dissectors */
@@ -703,7 +722,24 @@ struct p_twopc_reply {
 			__be64 max_possible_size;
 		};
 	};
+	/* Each node ORs these words over its own bits and all replies it receives,
+	 * whether it knows their meaning or not; 0 must mean "unknown".
+	 */
+	__be64 or_merged[8];
+	/* Fields appended here are the replying node's own; 0 must mean "not sent". */
 } __packed;
+
+/* Without DRBD_FF_2PC_V3 both packets have exactly their V2 size. With it,
+ * the receiver zero-fills fields it did not receive and ignores unknown bytes.
+ */
+#define TWOPC_REQUEST_V2_SIZE 36
+#define TWOPC_REPLY_V2_SIZE 32
+#define DRBD_TWOPC_MAX_SIZE 512
+
+/* or_merged[] word: a node's bit, set once its disks are Outdated or
+ * Inconsistent and that is on disk
+ */
+#define TWOPC_OR_OUTDATED_NODES 0
 
 struct p_drbd06_param {
 	__be64 size;
